@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from psycopg2.extensions import connection as PGConnection
 from psycopg2.extras import RealDictCursor
@@ -39,7 +39,8 @@ def create_record(db: PGConnection, user_id: int, data: RecordCreate) -> Dict[st
     return dict(row)
 
 
-def get_records(db: PGConnection, filters: RecordFilter) -> List[Dict[str, Any]]:
+def get_records(db: PGConnection, filters: RecordFilter) -> Tuple[List[Dict[str, Any]], int]:
+    """One page of matching records, and how many match in total."""
     where_clauses = ["is_deleted = FALSE"]
     params: List[Any] = []
 
@@ -59,22 +60,24 @@ def get_records(db: PGConnection, filters: RecordFilter) -> List[Dict[str, Any]]
         where_clauses.append("date <= %s")
         params.append(filters.to_date)
 
+    where = " AND ".join(where_clauses)
     offset = (filters.page - 1) * filters.limit
-    params.extend([filters.limit, offset])
 
     query = f"""
         SELECT id, user_id, amount, type, INITCAP(TRIM(category)) AS category, date, notes, is_deleted, created_at, updated_at
         FROM financial_records
-        WHERE {' AND '.join(where_clauses)}
-        ORDER BY date DESC, created_at DESC
+        WHERE {where}
+        ORDER BY date DESC, created_at DESC, id DESC
         LIMIT %s OFFSET %s
     """
 
     with db.cursor(cursor_factory=RealDictCursor) as cursor:
-        cursor.execute(query, tuple(params))
+        cursor.execute(f"SELECT COUNT(*) AS total FROM financial_records WHERE {where}", tuple(params))
+        total = cursor.fetchone()["total"]
+        cursor.execute(query, (*params, filters.limit, offset))
         rows = cursor.fetchall()
 
-    return [dict(row) for row in rows]
+    return [dict(row) for row in rows], total
 
 
 def get_record_by_id(db: PGConnection, record_id: int) -> Optional[Dict[str, Any]]:

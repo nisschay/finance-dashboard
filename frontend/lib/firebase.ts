@@ -1,9 +1,7 @@
-import { FirebaseApp, getApp, getApps, initializeApp } from "firebase/app";
-import { Auth, GoogleAuthProvider, getAuth } from "firebase/auth";
+import { getApp, getApps, initializeApp } from "firebase/app";
+import { Auth, getAuth } from "firebase/auth";
 
-import { logger } from "@/lib/logger";
-
-const firebaseConfig = {
+const config = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
   authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
   projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
@@ -12,18 +10,8 @@ const firebaseConfig = {
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
 };
 
-let app: FirebaseApp | undefined;
-let auth: Auth | undefined;
-
-if (typeof window !== "undefined") {
-  app = getApps().length ? getApp() : initializeApp(firebaseConfig);
-  auth = getAuth(app);
-  logger.info("auth", "Firebase initialized", {
-    projectId: firebaseConfig.projectId,
-  });
-} else {
-  logger.debug("auth", "Firebase client auth skipped on server runtime");
-}
-
-export { app, auth };
-export const googleProvider = new GoogleAuthProvider();
+/** Undefined on the server, and when Firebase is not configured. Demo mode works without it. */
+export const auth: Auth | undefined =
+  typeof window !== "undefined" && config.apiKey
+    ? getAuth(getApps().length ? getApp() : initializeApp(config))
+    : undefined;

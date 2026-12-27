@@ -3,61 +3,84 @@
 @tailwind utilities;
 
 :root {
-  color-scheme: dark;
+  color-scheme: light dark;
 
-  --bg-0: #0f1117;
-  --bg-1: #161b27;
-  --bg-2: #1e2535;
-  --bg-3: #252d3d;
-  --border: #2a3347;
-  --text-1: #f0f4ff;
-  --text-2: #8892a4;
-  --text-3: #4a5568;
+  --page: #f5f7f6;
+  --panel: #ffffff;
+  --raised: #eef1f0;
+  --line: #dfe4e2;
+  --control: #87918d;
+  --ink: #14201c;
+  --muted: #56635e;
+  --brand: #14735a;
+  --danger: #b42318;
 
-  --green: #1d9e75;
-  --green-dim: #0f4d38;
-  --green-text: #4ecca3;
-  --red: #e05252;
-  --red-dim: #4d1f1f;
-  --red-text: #f87171;
-  --blue: #3b82f6;
-  --blue-dim: #1e2f4d;
-  --blue-text: #93c5fd;
-  --amber: #f59e0b;
-  --amber-dim: #3d2e0a;
-  --amber-text: #fcd34d;
+  /* Chart colors. This pair stays distinguishable with color blindness in both themes. */
+  --income: #1d9e75;
+  --expense: #d97706;
 }
 
-[data-theme="dark"] {
-  --bg-0: #0f1117;
-  --bg-1: #161b27;
-  --bg-2: #1e2535;
-  --bg-3: #252d3d;
-  --border: #2a3347;
-  --text-1: #f0f4ff;
-  --text-2: #8892a4;
-  --text-3: #4a5568;
-
-  --green: #1d9e75;
-  --green-dim: #0f4d38;
-  --green-text: #4ecca3;
-  --red: #e05252;
-  --red-dim: #4d1f1f;
-  --red-text: #f87171;
-  --blue: #3b82f6;
-  --blue-dim: #1e2f4d;
-  --blue-text: #93c5fd;
-  --amber: #f59e0b;
-  --amber-dim: #3d2e0a;
-  --amber-text: #fcd34d;
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0f1117;
+    --panel: #161b27;
+    --raised: #1f2636;
+    --line: #2a3347;
+    --control: #66738c;
+    --ink: #f0f4ff;
+    --muted: #9ba6ba;
+    --brand: #15795e;
+    --danger: #ff8a80;
+  }
 }
 
-html,
-body {
-  background: var(--bg-0);
-  color: var(--text-1);
+@layer base {
+  body {
+    @apply min-h-screen bg-page font-sans text-sm text-ink antialiased;
+  }
+
+  :focus-visible {
+    @apply outline outline-2 outline-offset-2 outline-income;
+  }
 }
 
-body {
-  min-height: 100vh;
+@layer components {
+  .card {
+    @apply rounded-xl border border-line bg-panel;
+  }
+
+  .btn {
+    @apply inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-line bg-panel px-3.5 font-medium text-ink transition-colors hover:bg-raised disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-primary {
+    @apply border-transparent bg-brand text-white hover:bg-brand hover:brightness-110;
+  }
+
+  .btn-danger {
+    @apply border-transparent bg-[#b42318] text-white hover:bg-[#b42318] hover:brightness-110;
+  }
+
+  .link {
+    @apply font-medium text-ink underline decoration-control underline-offset-4 hover:decoration-ink;
+  }
+
+  .field {
+    @apply h-9 w-full rounded-lg border border-control bg-panel px-3 text-ink placeholder:text-muted disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .notice-error {
+    @apply rounded-lg border border-danger px-3 py-2 text-danger;
+  }
+}
+
+@media (max-width: 639px) {
+  /* iOS zooms the page when a focused field has text smaller than this. */
+  .field {
+    font-size: 16px;
+  }
+}
+
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.55);
 }

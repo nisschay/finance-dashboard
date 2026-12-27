@@ -212,3 +212,12 @@ def test_inactive_user_making_request_receives_403(auth_client, db_connection, v
     response = auth_client.get("/users/me", headers={"Authorization": "Bearer valid-token"})
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
+
+
+@pytest.mark.parametrize("path, change", [("role", {"role": "viewer"}), ("status", {"status": "inactive"})])
+def test_admin_cannot_lock_themselves_out(client, mock_current_user, admin_user, path, change):
+    mock_current_user(user=admin_user)
+
+    response = client.patch(f"/users/{admin_user['id']}/{path}", json=change)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST

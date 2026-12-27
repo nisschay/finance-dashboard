@@ -1,49 +1,17 @@
-# Finance Dashboard Frontend
+# Finance Dashboard web app
 
-Next.js + TypeScript frontend for the Finance Dashboard backend.
+Next.js and TypeScript. Setup steps are in the [main README](../README.md).
 
-## Setup
+| Path | What it is |
+|---|---|
+| `/login` | Sign in, create an account, reset a password, or open the demo |
+| `/demo` | Opens the app with sample data and no account |
+| `/dashboard` | Totals, monthly chart, categories and latest records |
+| `/records` | Filter, page through, export, add, edit and delete records |
+| `/users` | Admins change roles and deactivate accounts |
 
-1. Install dependencies:
+- `lib/api.ts` is the only place that talks to the API.
+- `lib/demo.ts` answers the same requests from sample data in the browser tab, with the same role checks.
+- `lib/auth-context.tsx` holds the session. `components/SignedIn.tsx` guards every page that needs one.
 
-```bash
-npm install
-```
-
-2. Configure environment variables:
-
-```bash
-cp .env.example .env.local
-```
-
-3. Run development server:
-
-```bash
-npm run dev
-```
-
-## Required env vars
-
-- NEXT_PUBLIC_API_BASE_URL
-- NEXT_PUBLIC_FIREBASE_API_KEY
-- NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
-- NEXT_PUBLIC_FIREBASE_PROJECT_ID
-- NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET
-- NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID
-- NEXT_PUBLIC_FIREBASE_APP_ID
-
-## Pages
-
-- /login
-- /dashboard
-- /records
-
-## Features
-
-- Firebase Google Sign-In
-- Auto sync to backend via POST /users/sync
-- Authenticated API client with Bearer token
-- Dashboard analytics panels
-- Records list with filters
-- Add record modal
-- Navbar role display from /users/me
+`npm test` runs the browser tests against a production build, using your installed Chrome. Run `npm run build` first.

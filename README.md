@@ -2,7 +2,11 @@
 
 Shared finance records for a team, where each role sees and changes only what it should.
 
-**[Open the app](https://finance-dashboard-indol-mu.vercel.app)** (sign in with Google or email; new accounts start as viewers)
+**[Try the demo](https://finance-dashboard-indol-mu.vercel.app/demo)** (sample data, no account needed) or [sign in](https://finance-dashboard-indol-mu.vercel.app) with Google or email.
+
+[![Dashboard with totals, a monthly income and expenses chart, and category breakdowns](docs/dashboard.png)](https://finance-dashboard-indol-mu.vercel.app/demo)
+
+In the demo you can switch between the three roles to see what each one can do. New accounts start as viewers.
 
 | Role | Read records and charts | Add and edit | Delete | Manage users |
 |---|:-:|:-:|:-:|:-:|
@@ -27,10 +31,11 @@ Some choices worth knowing:
 - **Deletes are soft.** Records are flagged and hidden, so history can be recovered.
 - **Amounts are `NUMERIC`,** never floats, so totals are exact.
 - **Totals and trends are computed in SQL,** close to the data.
+- **The demo is not a separate app.** It answers the same requests from sample data in your browser tab, so every screen runs unchanged.
 
 ## Run it locally
 
-You need Python 3.11+, Node.js 18+, PostgreSQL and a Firebase project with Google sign-in enabled.
+You need Python 3.11+, Node.js 20+, PostgreSQL and a Firebase project with Google sign-in enabled.
 
 ```bash
 git clone https://github.com/nisschay/finance-dashboard.git
@@ -64,6 +69,14 @@ export TEST_DATABASE_URL="postgresql://user:pass@localhost/finance_test"
 pytest -q
 ```
 
+The browser tests run the demo on desktop and phone sizes, and need only Chrome installed.
+
+```bash
+cd frontend
+npm run build
+npm test
+```
+
 ## API
 
 Every endpoint except `/health` needs `Authorization: Bearer <firebase_id_token>`.
@@ -75,15 +88,15 @@ Every endpoint except `/health` needs `Authorization: Bearer <firebase_id_token>
 | POST | /users/sync | viewer, analyst, admin | Creates local user on first login or refreshes the existing one | { "firebase_uid": "...", "email": "...", "name": "..." } |
 | GET | /users/me | viewer, analyst, admin | Returns authenticated user profile | None |
 | GET | /users | admin | Lists all users | None |
-| PATCH | /users/{id}/role | admin | Updates target user's role | { "role": "viewer, analyst or admin" } |
-| PATCH | /users/{id}/status | admin | Updates target user's account status | { "status": "active or inactive" } |
+| PATCH | /users/{id}/role | admin | Updates another user's role | { "role": "viewer, analyst or admin" } |
+| PATCH | /users/{id}/status | admin | Updates another user's account status | { "status": "active or inactive" } |
 
 ### Financial Records
 
 | Method | Endpoint | Roles Allowed | Description | Request Body (if any) |
 |---|---|---|---|---|
 | POST | /records | analyst, admin | Creates a financial record | { "amount": 120.50, "type": "income or expense", "category": "...", "date": "YYYY-MM-DD", "notes": "..." } |
-| GET | /records | viewer, analyst, admin | Lists records with optional filters and pagination | Query: type, category, from_date, to_date, page, limit |
+| GET | /records | viewer, analyst, admin | Lists records with optional filters and pagination. `X-Total-Count` holds the number of matches | Query: type, category, from_date, to_date, page, limit |
 | GET | /records/{id} | viewer, analyst, admin | Returns one active record by id | None |
 | PATCH | /records/{id} | analyst, admin | Partially updates a record | Any subset of amount, type, category, date, notes |
 | DELETE | /records/{id} | admin | Soft-deletes a record by setting is_deleted=true | None |
