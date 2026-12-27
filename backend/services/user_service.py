@@ -7,72 +7,58 @@ from psycopg2.extras import RealDictCursor
 from database import get_db
 
 
-ADMIN_EMAIL = "admin@finance.dev"
-ANALYST_EMAIL = "analyst@finance.dev"
-
-
-def _configured_emails(env_key: str, default_email: str) -> set[str]:
+def _configured_emails(env_key: str) -> set[str]:
     raw = os.getenv(env_key, "")
-    parsed = {item.strip().lower() for item in raw.split(",") if item.strip()}
-    parsed.add(default_email)
-    return parsed
+    return {item.strip().lower() for item in raw.split(",") if item.strip()}
 
 
-ADMIN_EMAILS = _configured_emails("ADMIN_ROLE_EMAILS", ADMIN_EMAIL)
-ANALYST_EMAILS = _configured_emails("ANALYST_ROLE_EMAILS", ANALYST_EMAIL)
+def bootstrap_role(email: str, email_verified: bool) -> str:
+    """Role for a user the database has not seen before.
 
-
-def role_for_email(email: str) -> str:
+    Anyone can sign up with any address, so an address grants a role only when it is
+    listed in the server's environment and Firebase has confirmed the person owns it.
+    """
     normalized = email.strip().lower()
-    local_part = normalized.split("@", 1)[0] if "@" in normalized else normalized
 
-    if normalized in ADMIN_EMAILS or local_part == "admin" or local_part.startswith("admin+"):
+    if email_verified and normalized in _configured_emails("ADMIN_ROLE_EMAILS"):
         return "admin"
 
-    if normalized in ANALYST_EMAILS or local_part == "analyst" or local_part.startswith("analyst+"):
+    if email_verified and normalized in _configured_emails("ANALYST_ROLE_EMAILS"):
         return "analyst"
 
     return "viewer"
 
 
-def sync_user(firebase_uid: str, email: str, name: str) -> Dict[str, Any]:
+def sync_user(
+    firebase_uid: str, email: str, name: str, email_verified: bool = False
+) -> Dict[str, Any]:
+    """Create or refresh a user. Existing users keep the role stored in the database."""
     if not firebase_uid or not email or not name:
         raise ValueError("firebase_uid, email, and name are required")
 
     normalized_email = email.strip().lower()
-    role_for_user = role_for_email(normalized_email)
 
     with get_db() as db:
         with db.cursor(cursor_factory=RealDictCursor) as cursor:
             cursor.execute(
-                """
-                SELECT id
-                FROM users
-                WHERE email = %s
-                LIMIT 1
-                """,
+                "SELECT id, firebase_uid FROM users WHERE email = %s LIMIT 1",
                 (normalized_email,),
             )
             existing_by_email = cursor.fetchone()
 
             if existing_by_email:
+                if existing_by_email["firebase_uid"] != firebase_uid and not email_verified:
+                    raise PermissionError("Verify this email address before signing in")
+
                 cursor.execute(
                     """
                     UPDATE users
                     SET firebase_uid = %s,
-                        email = %s,
-                        name = %s,
-                        role = %s
+                        name = %s
                     WHERE id = %s
                     RETURNING id, firebase_uid, email, name, role, status, created_at
                     """,
-                    (
-                        firebase_uid,
-                        normalized_email,
-                        name,
-                        role_for_user,
-                        existing_by_email["id"],
-                    ),
+                    (firebase_uid, name, existing_by_email["id"]),
                 )
                 user = cursor.fetchone()
             else:
@@ -83,11 +69,15 @@ def sync_user(firebase_uid: str, email: str, name: str) -> Dict[str, Any]:
                     ON CONFLICT (firebase_uid)
                     DO UPDATE SET
                         email = EXCLUDED.email,
-                        name = EXCLUDED.name,
-                        role = EXCLUDED.role
+                        name = EXCLUDED.name
                     RETURNING id, firebase_uid, email, name, role, status, created_at
                     """,
-                    (firebase_uid, normalized_email, name, role_for_user),
+                    (
+                        firebase_uid,
+                        normalized_email,
+                        name,
+                        bootstrap_role(normalized_email, email_verified),
+                    ),
                 )
                 user = cursor.fetchone()
 

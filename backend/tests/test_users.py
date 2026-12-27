@@ -5,6 +5,7 @@ They matter because user synchronization and role/status controls gate all prote
 
 from typing import Any, Dict
 
+import pytest
 from fastapi import status
 from psycopg2.extras import RealDictCursor
 
@@ -73,88 +74,69 @@ def test_users_sync_for_existing_firebase_uid_returns_existing_user(auth_client,
     assert first.json()["id"] == second.json()["id"]
 
 
-def test_users_sync_updates_firebase_uid_for_existing_email(auth_client, db_connection, monkeypatch):
-    with db_connection.cursor(cursor_factory=RealDictCursor) as cursor:
-        cursor.execute(
-            """
-            INSERT INTO users (firebase_uid, email, name, role, status)
-            VALUES (%s, %s, %s, %s, %s)
-            RETURNING id
-            """,
-            ("old-firebase-uid", "admin@finance.dev", "Admin User", "viewer", "active"),
-        )
-        seeded = cursor.fetchone()
-    db_connection.commit()
+def _sync(auth_client, monkeypatch, uid: str, email: str, verified: bool):
+    async def _token(_: str) -> Dict[str, Any]:
+        return {"firebase_uid": uid, "email": email, "claims": {"email_verified": verified}}
 
-    async def _valid_token(_: str) -> Dict[str, Any]:
-        return {
-            "firebase_uid": "new-firebase-uid",
-            "email": "admin@finance.dev",
-            "claims": {},
-        }
-
-    monkeypatch.setattr("routers.users.verify_firebase_token", _valid_token)
-
-    response = auth_client.post(
+    monkeypatch.setattr("routers.users.verify_firebase_token", _token)
+    return auth_client.post(
         "/users/sync",
         headers={"Authorization": "Bearer valid-token"},
-        json={
-            "firebase_uid": "new-firebase-uid",
-            "email": "admin@finance.dev",
-            "name": "Admin User",
-        },
+        json={"firebase_uid": uid, "email": email, "name": "Test User"},
     )
+
+
+@pytest.mark.parametrize(
+    "email",
+    ["admin@anywhere.example", "admin+x@anywhere.example", "analyst@anywhere.example", "admin@finance.dev"],
+)
+@pytest.mark.parametrize("verified", [True, False])
+def test_signing_up_with_a_role_like_email_only_gives_viewer(auth_client, monkeypatch, email, verified):
+    response = _sync(auth_client, monkeypatch, "outsider", email, verified)
 
     assert response.status_code == status.HTTP_200_OK
-    assert response.json()["id"] == seeded["id"]
-    assert response.json()["firebase_uid"] == "new-firebase-uid"
-    assert response.json()["role"] == "admin"
+    assert response.json()["role"] == "viewer"
 
 
-def test_users_sync_maps_admin_analyst_local_part_aliases(auth_client, monkeypatch):
-    async def _admin_token(_: str) -> Dict[str, Any]:
-        return {
-            "firebase_uid": "firebase-admin-alias",
-            "email": "admin+project@any-domain.dev",
-            "claims": {},
-        }
+@pytest.mark.parametrize("env_key, role", [("ADMIN_ROLE_EMAILS", "admin"), ("ANALYST_ROLE_EMAILS", "analyst")])
+def test_configured_email_gets_its_role_only_once_verified(auth_client, monkeypatch, env_key, role):
+    monkeypatch.setenv(env_key, "owner@example.com, second@example.com")
 
-    monkeypatch.setattr("routers.users.verify_firebase_token", _admin_token)
+    unverified = _sync(auth_client, monkeypatch, "uid-1", "owner@example.com", False)
+    verified = _sync(auth_client, monkeypatch, "uid-2", "second@example.com", True)
 
-    admin_response = auth_client.post(
-        "/users/sync",
-        headers={"Authorization": "Bearer valid-token"},
-        json={
-            "firebase_uid": "firebase-admin-alias",
-            "email": "admin+project@any-domain.dev",
-            "name": "Admin Alias",
-        },
-    )
+    assert unverified.json()["role"] == "viewer"
+    assert verified.json()["role"] == role
 
-    assert admin_response.status_code == status.HTTP_200_OK
-    assert admin_response.json()["role"] == "admin"
 
-    async def _analyst_token(_: str) -> Dict[str, Any]:
-        return {
-            "firebase_uid": "firebase-analyst-alias",
-            "email": "analyst+project@any-domain.dev",
-            "claims": {},
-        }
+def test_role_set_by_an_admin_survives_the_next_request_and_sync(
+    auth_client, db_connection, viewer_user, monkeypatch
+):
+    with db_connection.cursor() as cursor:
+        cursor.execute("UPDATE users SET role = 'analyst' WHERE id = %s", (viewer_user["id"],))
+    db_connection.commit()
 
-    monkeypatch.setattr("routers.users.verify_firebase_token", _analyst_token)
+    async def _token(_: str) -> Dict[str, Any]:
+        return _token_payload_for(viewer_user)
 
-    analyst_response = auth_client.post(
-        "/users/sync",
-        headers={"Authorization": "Bearer valid-token"},
-        json={
-            "firebase_uid": "firebase-analyst-alias",
-            "email": "analyst+project@any-domain.dev",
-            "name": "Analyst Alias",
-        },
-    )
+    monkeypatch.setattr("auth.dependencies.verify_firebase_token", _token)
+    me = auth_client.get("/users/me", headers={"Authorization": "Bearer valid-token"})
+    synced = _sync(auth_client, monkeypatch, viewer_user["firebase_uid"], viewer_user["email"], False)
 
-    assert analyst_response.status_code == status.HTTP_200_OK
-    assert analyst_response.json()["role"] == "analyst"
+    assert me.json()["role"] == "analyst"
+    assert synced.json()["role"] == "analyst"
+
+
+def test_new_firebase_account_takes_over_an_email_only_when_verified(
+    auth_client, admin_user, monkeypatch
+):
+    unverified = _sync(auth_client, monkeypatch, "new-uid", admin_user["email"], False)
+    verified = _sync(auth_client, monkeypatch, "new-uid", admin_user["email"], True)
+
+    assert unverified.status_code == status.HTTP_403_FORBIDDEN
+    assert verified.status_code == status.HTTP_200_OK
+    assert verified.json()["id"] == admin_user["id"]
+    assert verified.json()["role"] == "admin"
 
 
 def test_users_me_returns_authenticated_users_data(client, mock_current_user, viewer_user):
