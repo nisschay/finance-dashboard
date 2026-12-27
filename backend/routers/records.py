@@ -1,6 +1,6 @@
 from typing import Any, Dict, List
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from database import get_db
 from middleware.rbac import require_roles
@@ -35,6 +35,7 @@ async def create_financial_record(
 
 @router.get("/", response_model=List[RecordResponse])
 async def list_financial_records(
+    response: Response,
     type: str | None = Query(default=None),
     category: str | None = Query(default=None),
     from_date: str | None = Query(default=None),
@@ -65,7 +66,10 @@ async def list_financial_records(
         )
 
     with get_db() as db:
-        return get_records(db, filters)
+        records, total = get_records(db, filters)
+
+    response.headers["X-Total-Count"] = str(total)
+    return records
 
 
 @router.get("/{record_id}", response_model=RecordResponse)

@@ -3,91 +3,97 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import Logo from "@/components/Logo";
+import { useAuth } from "@/lib/auth-context";
 import { UserRole } from "@/lib/types";
 
-interface NavbarProps {
-  userRole: UserRole | null;
-  userEmail: string | null;
-  onSignOut: () => void | Promise<void>;
-}
+const ROLES: UserRole[] = ["viewer", "analyst", "admin"];
 
-const NAV_LINKS = [
-  { label: "Dashboard", href: "/dashboard" },
-  { label: "Records", href: "/records" },
-];
-
-const ROLE_PILL_STYLE: Record<UserRole, string> = {
-  viewer: "bg-[#E1F5EE] text-[#085041]",
-  analyst: "bg-[#E6F1FB] text-[#0C447C]",
-  admin: "bg-[#FAEEDA] text-[#633806]",
-};
-
-export default function Navbar({ userRole, userEmail, onSignOut }: NavbarProps) {
+export default function Navbar() {
   const pathname = usePathname();
+  const { session, signOut, setDemoRole } = useAuth();
+
+  if (session.status !== "ready" || pathname === "/login" || pathname === "/demo") {
+    return null;
+  }
+
+  const { user, isDemo } = session;
+  const links = [
+    { label: "Dashboard", href: "/dashboard" },
+    { label: "Records", href: "/records" },
+    ...(user.role === "admin" ? [{ label: "Users", href: "/users" }] : []),
+  ];
 
   return (
-    <header className="h-[56px] border-b border-[var(--border)] bg-[var(--bg-1)]">
-      <div className="mx-auto flex h-full max-w-6xl items-center justify-between px-4">
-        <div className="flex items-center gap-8">
-          <Link href="/dashboard" className="flex items-center gap-2">
-            <span className="flex h-[26px] w-[26px] items-center justify-center rounded-[6px] bg-[#1D9E75]">
-              <svg viewBox="0 0 24 24" className="h-[14px] w-[14px]" fill="none" aria-hidden="true">
-                <path
-                  d="M3 16L8 11L12 15L21 6"
-                  stroke="white"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M17 6H21V10"
-                  stroke="white"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </span>
-            <span className="text-[14px] font-medium text-[var(--text-1)]">Finance Dashboard</span>
+    <>
+      <header className="border-b border-line bg-panel">
+        <div className="mx-auto flex h-14 max-w-6xl items-center gap-1 px-4 sm:gap-6">
+          <Link href="/dashboard" className="flex items-center gap-2 font-semibold" aria-label="Finance Dashboard">
+            <Logo />
+            <span className="hidden md:inline">Finance Dashboard</span>
           </Link>
 
-          <nav className="flex items-center gap-1">
-            {NAV_LINKS.map((link) => {
-              const isActive = pathname.startsWith(link.href);
+          <nav className="flex h-full items-center" aria-label="Main">
+            {links.map(({ label, href }) => {
+              const isActive = pathname === href;
               return (
                 <Link
-                  key={link.href}
-                  href={link.href}
-                  className={`inline-flex h-[56px] items-center border-b-2 px-3 text-sm ${
-                    isActive
-                      ? "border-[var(--green)] font-medium text-[var(--text-1)]"
-                      : "border-transparent text-[var(--text-2)]"
+                  key={href}
+                  href={href}
+                  aria-current={isActive ? "page" : undefined}
+                  className={`flex h-full items-center border-b-2 px-2 pt-0.5 sm:px-3 ${
+                    isActive ? "border-income font-medium" : "border-transparent text-muted hover:text-ink"
                   }`}
                 >
-                  {link.label}
+                  {label}
                 </Link>
               );
             })}
           </nav>
-        </div>
 
-        <div className="flex items-center gap-2">
-          {userRole ? (
-            <span className={`rounded px-1.5 py-0.5 text-[11px] ${ROLE_PILL_STYLE[userRole]}`}>
-              {userRole}
-            </span>
-          ) : null}
-          {userEmail ? <span className="hidden text-xs text-[var(--text-2)] md:inline">{userEmail}</span> : null}
-
-          <button
-            type="button"
-            onClick={() => void onSignOut()}
-            className="rounded-md border border-[var(--border)] bg-transparent px-3 py-1 text-xs text-[var(--text-2)]"
-          >
-            Sign out
-          </button>
+          <div className="ml-auto flex min-w-0 items-center gap-3">
+            {!isDemo ? (
+              <span className="hidden truncate text-muted sm:inline" title={user.email}>
+                {user.name} ({user.role})
+              </span>
+            ) : null}
+            <button type="button" onClick={() => void signOut()} className="btn h-8 px-2.5 sm:px-3">
+              {isDemo ? "Exit demo" : "Sign out"}
+            </button>
+          </div>
         </div>
-      </div>
-    </header>
+      </header>
+
+      {isDemo ? (
+        <div className="border-b border-line bg-raised">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-2">
+            <p className="text-muted">Sample data. Your changes stay in this tab.</p>
+            <fieldset className="flex items-center gap-2">
+              <legend className="sr-only">Role to view the demo as</legend>
+              <span className="text-muted" aria-hidden="true">
+                View as
+              </span>
+              <div className="flex rounded-lg border border-line bg-panel p-0.5">
+                {ROLES.map((role) => (
+                  <label
+                    key={role}
+                    className="cursor-pointer rounded-md px-2.5 py-1 capitalize text-muted hover:text-ink has-[:checked]:bg-brand has-[:checked]:font-medium has-[:checked]:text-white has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-income"
+                  >
+                    <input
+                      type="radio"
+                      name="demo-role"
+                      className="sr-only"
+                      checked={user.role === role}
+                      onChange={() => setDemoRole(role)}
+                    />
+                    {role}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          </div>
+        </div>
+      ) : null}
+    </>
   );
 }

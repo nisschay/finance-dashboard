@@ -20,6 +20,15 @@ router = APIRouter()
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
+def _reject_change_to_self(user_id: int, current_user: Dict[str, Any]) -> None:
+    # Also means an admin can never remove the last admin.
+    if user_id == current_user.get("id"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="You cannot change your own role or status",
+        )
+
+
 @router.post("/sync", response_model=UserResponse)
 async def sync_current_user(
     payload: UserCreate,
@@ -94,13 +103,15 @@ async def get_me(current_user: Dict[str, Any] = Depends(get_current_user)) -> Di
 async def patch_user_role(
     user_id: int,
     payload: UserRoleUpdate,
-    _: Dict[str, Any] = Depends(require_roles("admin")),
+    current_user: Dict[str, Any] = Depends(require_roles("admin")),
 ) -> Dict[str, Any]:
     if user_id <= 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="user_id must be a positive integer",
         )
+
+    _reject_change_to_self(user_id, current_user)
 
     with get_db() as db:
         user = update_user_role(db, user_id, payload.role)
@@ -118,13 +129,15 @@ async def patch_user_role(
 async def patch_user_status(
     user_id: int,
     payload: UserStatusUpdate,
-    _: Dict[str, Any] = Depends(require_roles("admin")),
+    current_user: Dict[str, Any] = Depends(require_roles("admin")),
 ) -> Dict[str, Any]:
     if user_id <= 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="user_id must be a positive integer",
         )
+
+    _reject_change_to_self(user_id, current_user)
 
     with get_db() as db:
         user = update_user_status(db, user_id, payload.status)

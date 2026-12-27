@@ -38,3 +38,9 @@ frontend/logs/*.log
 .pids/*.pid
 .pids/*.sha256
 !.pids/.gitkeep
+
+# ---------- Playwright ----------
+frontend/test-results/
+frontend/playwright-report/
+
+frontend/*.tsbuildinfo

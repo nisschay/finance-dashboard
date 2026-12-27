@@ -1,238 +1,153 @@
 "use client";
 
 import {
-  User,
-  UserCredential,
-  onIdTokenChanged,
+  GoogleAuthProvider,
+  User as FirebaseUser,
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
-  signInWithRedirect,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
-  signOut,
+  signOut as firebaseSignOut,
+  updateProfile,
 } from "firebase/auth";
-import {
-  ReactNode,
-  createContext,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
+import { ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
-import { getMe, syncUser } from "@/lib/api";
-import { auth, googleProvider } from "@/lib/firebase";
-import { logger } from "@/lib/logger";
-import { User as AppUser } from "@/lib/types";
+import { syncUser } from "@/lib/api";
+import * as demo from "@/lib/demo";
+import { auth } from "@/lib/firebase";
+import { User, UserRole } from "@/lib/types";
+
+export type Session =
+  | { status: "loading" }
+  | { status: "signed-out" }
+  | { status: "error"; message: string }
+  | { status: "ready"; user: User; isDemo: boolean };
 
 interface AuthContextValue {
-  firebaseUser: User | null;
-  profile: AppUser | null;
-  loading: boolean;
-  error: string | null;
-  loginWithGoogle: () => Promise<void>;
-  logout: () => Promise<void>;
-  refreshProfile: () => Promise<void>;
+  session: Session;
+  signIn: (email: string, password: string) => Promise<void>;
+  signUp: (name: string, email: string, password: string) => Promise<void>;
+  signInWithGoogle: () => Promise<void>;
+  resetPassword: (email: string) => Promise<void>;
+  signOut: () => Promise<void>;
+  retry: () => void;
+  startDemo: () => void;
+  setDemoRole: (role: UserRole) => void;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
-const POPUP_TIMEOUT_MS = 15000;
-const POPUP_FALLBACK_ERROR_CODES = new Set([
-  "auth/popup-blocked",
-  "auth/popup-closed-by-user",
-  "auth/cancelled-popup-request",
-  "auth/operation-not-supported-in-this-environment",
-]);
-
-function getAuthErrorCode(error: unknown): string | undefined {
-  if (typeof error !== "object" || error === null || !("code" in error)) {
-    return undefined;
+function requireAuth() {
+  if (!auth) {
+    throw new Error("Sign-in is not configured here. You can still explore the demo.");
   }
-
-  const code = (error as { code?: unknown }).code;
-  return typeof code === "string" ? code : undefined;
-}
-
-function shouldFallbackToRedirect(error: unknown): boolean {
-  if (error instanceof Error && error.message === "popup-timeout") {
-    return true;
-  }
-
-  const code = getAuthErrorCode(error);
-  return Boolean(code && POPUP_FALLBACK_ERROR_CODES.has(code));
+  return auth;
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
-  const [profile, setProfile] = useState<AppUser | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [session, setSession] = useState<Session>({ status: "loading" });
+  // Firebase reports a new account before its name is saved, so sign-up leaves the name here.
+  const newAccountName = useRef<string | null>(null);
+  // Only the latest load may set the session.
+  const latestLoad = useRef(0);
 
-  const refreshProfile = async () => {
-    try {
-      const me = await getMe();
-      setProfile(me);
-      setError(null);
-      logger.info("auth", "Profile refreshed", { userId: me.id, role: me.role });
-    } catch (err) {
-      setProfile(null);
-      setError(err instanceof Error ? err.message : "Failed to load profile");
-      logger.error("auth", "Profile refresh failed", err);
+  const load = useCallback(async (firebaseUser: FirebaseUser | null) => {
+    const current = (latestLoad.current += 1);
+    const finish = (next: Session) => {
+      if (current === latestLoad.current) {
+        setSession(next);
+      }
+    };
+
+    if (demo.isDemo()) {
+      finish({ status: "ready", user: demo.startDemo(), isDemo: true });
+      return;
     }
-  };
-
-  const syncAuthenticatedUser = async (user: User) => {
-    if (!user.email) {
-      throw new Error("Authenticated user email is missing");
-    }
-
-    const fallbackName = user.displayName || user.email.split("@")[0] || "User";
-
-    await syncUser({
-      firebase_uid: user.uid,
-      email: user.email,
-      name: fallbackName,
-    });
-  };
-
-  useEffect(() => {
-    if (!auth) {
-      setLoading(false);
-      setError("Firebase Auth is not initialized");
-      logger.error("auth", "Firebase Auth is not initialized");
+    if (!firebaseUser) {
+      finish({ status: "signed-out" });
       return;
     }
 
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
-
-      if (!user) {
-        setProfile(null);
-        setLoading(false);
-        logger.info("auth", "User logged out");
-        return;
+    finish({ status: "loading" });
+    try {
+      const email = firebaseUser.email;
+      if (!email) {
+        throw new Error("This account has no email address.");
       }
-
-      logger.info("auth", "User logged in", { uid: user.uid, email: user.email });
-
-      try {
-        try {
-          await syncAuthenticatedUser(user);
-          logger.info("auth", "User synchronized on auth state change", {
-            uid: user.uid,
-            email: user.email,
-          });
-        } catch (err) {
-          logger.error("auth", "User sync on auth state change failed", err);
-        }
-
-        await refreshProfile();
-      } finally {
-        setLoading(false);
-      }
-    });
-
-    const unsubscribeToken = onIdTokenChanged(auth, async (user) => {
-      if (!user) {
-        return;
-      }
-
-      try {
-        await user.getIdToken();
-        logger.info("auth", "Firebase token refreshed", { uid: user.uid });
-      } catch (err) {
-        logger.error("auth", "Token refresh failed", err);
-      }
-    });
-
-    return () => {
-      unsubscribe();
-      unsubscribeToken();
-    };
+      const user = await syncUser({
+        firebase_uid: firebaseUser.uid,
+        email,
+        name: newAccountName.current || firebaseUser.displayName || email.split("@")[0],
+      });
+      finish(
+        user.status === "active"
+          ? { status: "ready", user, isDemo: false }
+          : { status: "error", message: "Your account is deactivated. Ask an admin to turn it back on." },
+      );
+    } catch (error) {
+      finish({ status: "error", message: (error as Error).message });
+    }
   }, []);
 
-  const loginWithGoogle = async () => {
-    if (!auth) {
-      throw new Error("Firebase Auth is not initialized");
+  useEffect(() => {
+    // Firebase can take seconds to answer on a slow phone, and the demo does not need it.
+    if (!auth || demo.isDemo()) {
+      void load(null);
     }
-
-    setError(null);
-
-    let popupTimeoutId: number | undefined;
-    let result: UserCredential;
-
-    try {
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        popupTimeoutId = window.setTimeout(() => {
-          reject(new Error("popup-timeout"));
-        }, POPUP_TIMEOUT_MS);
-      });
-
-      result = await Promise.race([signInWithPopup(auth, googleProvider), timeoutPromise]);
-    } catch (err) {
-      if (shouldFallbackToRedirect(err)) {
-        logger.warn("auth", "Popup login did not complete, falling back to redirect", {
-          code: getAuthErrorCode(err),
-          message: err instanceof Error ? err.message : "unknown",
-        });
-        await signInWithRedirect(auth, googleProvider);
-        return;
-      }
-
-      throw err;
-    } finally {
-      if (popupTimeoutId) {
-        window.clearTimeout(popupTimeoutId);
-      }
-    }
-
-    const user = result.user;
-
-    if (!user.email) {
-      throw new Error("Google account email is required");
-    }
-
-    await syncUser({
-      firebase_uid: user.uid,
-      email: user.email,
-      name: user.displayName || user.email.split("@")[0],
-    });
-    logger.info("auth", "User synchronized after login", { uid: user.uid });
-
-    await refreshProfile();
-  };
-
-  const logout = async () => {
-    if (!auth) {
-      return;
-    }
-
-    await signOut(auth);
-    setProfile(null);
-    logger.info("auth", "Sign out completed");
-  };
+    return auth && onAuthStateChanged(auth, (user) => void load(user));
+  }, [load]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
-      firebaseUser,
-      profile,
-      loading,
-      error,
-      loginWithGoogle,
-      logout,
-      refreshProfile,
+      session,
+      async signIn(email, password) {
+        await signInWithEmailAndPassword(requireAuth(), email, password);
+      },
+      async signUp(name, email, password) {
+        newAccountName.current = name;
+        try {
+          const { user } = await createUserWithEmailAndPassword(requireAuth(), email, password);
+          await updateProfile(user, { displayName: name });
+        } finally {
+          newAccountName.current = null;
+        }
+      },
+      async signInWithGoogle() {
+        await signInWithPopup(requireAuth(), new GoogleAuthProvider());
+      },
+      async resetPassword(email) {
+        await sendPasswordResetEmail(requireAuth(), email);
+      },
+      async signOut() {
+        if (demo.isDemo()) {
+          demo.stopDemo();
+          await load(auth?.currentUser ?? null);
+        } else if (auth) {
+          await firebaseSignOut(auth);
+        }
+      },
+      retry() {
+        void load(auth?.currentUser ?? null);
+      },
+      startDemo() {
+        demo.startDemo();
+        void load(null);
+      },
+      setDemoRole(role) {
+        setSession({ status: "ready", user: demo.setDemoRole(role), isDemo: true });
+      },
     }),
-    [firebaseUser, profile, loading, error],
+    [session, load],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
-export function useAuth() {
+export function useAuth(): AuthContextValue {
   const context = useContext(AuthContext);
-
   if (!context) {
     throw new Error("useAuth must be used inside AuthProvider");
   }
-
   return context;
 }

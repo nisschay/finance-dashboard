@@ -6,6 +6,7 @@ They matter because records are the core business object and must remain correct
 from datetime import date
 from decimal import Decimal
 
+import pytest
 from fastapi import status
 from psycopg2.extras import RealDictCursor
 
@@ -264,3 +265,48 @@ def test_get_records_response_length_matches_active_database_count(client, mock_
         expected_count = cursor.fetchone()[0]
 
     assert len(response.json()) == expected_count
+
+
+def test_editing_every_field_of_a_record_saves_them_all(client, mock_current_user, analyst_user, sample_record):
+    # The edit form sends the whole record, date included.
+    mock_current_user(user=analyst_user)
+    edited = {"amount": 75.25, "type": "income", "category": "Refund", "date": "2026-03-04", "notes": None}
+
+    response = client.patch(f"/records/{sample_record['id']}", json=edited)
+
+    assert response.status_code == status.HTTP_200_OK, response.text
+    body = response.json()
+    assert {**edited, "amount": "75.25"} == {key: body[key] for key in edited}
+
+
+@pytest.mark.parametrize("field", ["amount", "type", "category", "date"])
+def test_required_fields_cannot_be_cleared(client, mock_current_user, analyst_user, sample_record, field):
+    mock_current_user(user=analyst_user)
+
+    response = client.patch(f"/records/{sample_record['id']}", json={field: None})
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("change", [{"amount": 99999999999.0}, {"amount": 1.005}, {"category": "   "}])
+def test_values_the_database_cannot_hold_are_rejected(client, mock_current_user, analyst_user, sample_record, change):
+    mock_current_user(user=analyst_user)
+
+    created = client.post("/records", json={**_valid_record_payload(), **change})
+    patched = client.patch(f"/records/{sample_record['id']}", json=change)
+
+    assert created.status_code == 422
+    assert patched.status_code == 422
+
+
+def test_list_reports_how_many_records_match_the_filters(client, mock_current_user, viewer_user, db_connection, analyst_user):
+    for day in range(1, 4):
+        _insert_record(db_connection, analyst_user["id"], 10, "expense", "food", date(2026, 1, day))
+    _insert_record(db_connection, analyst_user["id"], 10, "income", "salary", date(2026, 1, 9))
+    mock_current_user(user=viewer_user)
+
+    response = client.get("/records/?type=expense&limit=2&page=9", headers={"Origin": "http://localhost:3000"})
+
+    assert response.json() == []
+    assert response.headers["X-Total-Count"] == "3"
+    assert "X-Total-Count" in response.headers["Access-Control-Expose-Headers"]

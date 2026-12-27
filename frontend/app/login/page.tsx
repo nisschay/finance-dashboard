@@ -1,118 +1,54 @@
 "use client";
 
-import {
-  GoogleAuthProvider,
-  User,
-  createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
-  signInWithPopup,
-} from "firebase/auth";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 
+import CashFlowChart from "@/components/CashFlowChart";
+import Logo from "@/components/Logo";
+import { toMonthTotals } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import { auth } from "@/lib/firebase";
+import { demoTrends } from "@/lib/demo";
+import { MonthTotals } from "@/lib/types";
 
-type AuthTab = "signin" | "create";
-type LoadingAction = "signin" | "create" | "google" | null;
+type Mode = "sign-in" | "create" | "reset";
 
-function normalizeEmail(value: string): string {
-  return value.trim().toLowerCase();
-}
+const MIN_PASSWORD_LENGTH = 8;
 
-function mapAuthError(error: unknown): string {
-  const code =
-    typeof error === "object" && error !== null && "code" in error
-      ? String((error as { code?: unknown }).code ?? "")
-      : "";
+const COPY: Record<Mode, { title: string; submit: string; busy: string }> = {
+  "sign-in": { title: "Sign in", submit: "Sign in", busy: "Signing in..." },
+  create: { title: "Create account", submit: "Create account", busy: "Creating account..." },
+  reset: { title: "Reset password", submit: "Send reset link", busy: "Sending..." },
+};
 
-  switch (code) {
-    case "auth/user-not-found":
-      return "No account found with this email.";
-    case "auth/wrong-password":
-      return "Incorrect password. Please try again.";
-    case "auth/invalid-credential":
-      return "Invalid email or password.";
-    case "auth/email-already-in-use":
-      return "An account with this email already exists.";
-    case "auth/weak-password":
-      return "Password must be at least 8 characters.";
-    case "auth/invalid-email":
-      return "Please enter a valid email address.";
-    case "auth/popup-closed-by-user":
-      return "Sign-in window was closed. Please try again.";
-    case "auth/unauthorized-domain":
-      return "Domain not authorized in Firebase Console.";
-    case "auth/too-many-requests":
-      return "Too many attempts. Please wait and try again.";
-    default:
-      return "Something went wrong. Please try again.";
-  }
-}
+const AUTH_ERRORS: Record<string, string> = {
+  "auth/user-not-found": "Email or password is incorrect.",
+  "auth/wrong-password": "Email or password is incorrect.",
+  "auth/invalid-credential": "Email or password is incorrect.",
+  "auth/email-already-in-use": "An account with this email already exists. Sign in instead.",
+  "auth/weak-password": "Choose a stronger password.",
+  "auth/invalid-email": "Enter a valid email address.",
+  "auth/popup-blocked": "Your browser blocked the sign-in window. Allow pop-ups and try again.",
+  "auth/too-many-requests": "Too many attempts. Wait a few minutes and try again.",
+  "auth/network-request-failed": "Could not reach the sign-in service. Check your connection and try again.",
+};
 
-function getApiBaseUrl(): string {
-  const value = process.env.NEXT_PUBLIC_API_BASE_URL;
-  if (!value) {
-    throw new Error("API is not configured. Please set NEXT_PUBLIC_API_BASE_URL.");
-  }
-
-  return value.replace(/\/$/, "");
-}
-
-async function syncUserAfterAuth(user: User, name: string): Promise<void> {
-  const token = await user.getIdToken();
-
-  if (!user.email) {
-    throw new Error("Authenticated user email is missing.");
-  }
-
-  const response = await fetch(`${getApiBaseUrl()}/users/sync`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      firebase_uid: user.uid,
-      email: user.email,
-      name,
-    }),
-  });
-
-  if (!response.ok) {
-    let message = "Could not sync user profile.";
-
-    try {
-      const payload = (await response.json()) as { detail?: string };
-      if (payload.detail) {
-        message = payload.detail;
-      }
-    } catch {
-      // Keep default sync failure message.
-    }
-
-    throw new Error(message);
-  }
-}
+const CLOSED_BY_USER = ["auth/popup-closed-by-user", "auth/cancelled-popup-request"];
 
 function GoogleLogo() {
   return (
     <svg viewBox="0 0 18 18" className="h-[18px] w-[18px]" aria-hidden="true">
       <path
         fill="#4285F4"
-        d="M17.64 9.2045c0-.6382-.0573-1.2518-.1636-1.8409H9v3.4818h4.8436c-.2086 1.125-.8432 2.0782-1.7973 2.715v2.2577h2.9086c1.7027-1.5682 2.6851-3.8818 2.6851-6.6136z"
+        d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.92a8.78 8.78 0 0 0 2.68-6.62z"
       />
       <path
         fill="#34A853"
-        d="M9 18c2.43 0 4.4673-.8068 5.9564-2.1818l-2.9086-2.2577c-.8068.5409-1.8409.8591-3.0478.8591-2.3441 0-4.3282-1.5845-5.0364-3.7136H.9573v2.3318A8.9996 8.9996 0 009 18z"
+        d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.26c-.8.54-1.84.86-3.04.86-2.34 0-4.32-1.58-5.03-3.7H.96v2.33A9 9 0 0 0 9 18z"
       />
-      <path
-        fill="#FBBC05"
-        d="M3.9636 10.706V8.3742H.9573A8.9996 8.9996 0 000 9c0 1.4495.3477 2.8218.9573 4.0382l3.0063-2.3323z"
-      />
+      <path fill="#FBBC05" d="M3.97 10.72a5.4 5.4 0 0 1 0-3.44V4.95H.96a9 9 0 0 0 0 8.1l3.01-2.33z" />
       <path
         fill="#EA4335"
-        d="M9 3.5795c1.3214 0 2.5077.4541 3.44 1.3459l2.58-2.58C13.4636.891 11.4264 0 9 0A8.9996 8.9996 0 00.9573 4.9618l3.0063 2.3324C4.6718 5.1645 6.6559 3.5795 9 3.5795z"
+        d="M9 3.58c1.32 0 2.5.45 3.44 1.35l2.58-2.59A9 9 0 0 0 .96 4.95l3.01 2.33C4.68 5.16 6.66 3.58 9 3.58z"
       />
     </svg>
   );
@@ -120,254 +56,196 @@ function GoogleLogo() {
 
 export default function LoginPage() {
   const router = useRouter();
-  const { firebaseUser, loading: authLoading } = useAuth();
+  const { session, signIn, signUp, signInWithGoogle, resetPassword, startDemo } = useAuth();
 
-  const [tab, setTab] = useState<AuthTab>("signin");
+  const [mode, setMode] = useState<Mode>("sign-in");
   const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [name, setName] = useState("");
-  const [error, setError] = useState("");
-  const [loadingAction, setLoadingAction] = useState<LoadingAction>(null);
+  const [busy, setBusy] = useState<"form" | "google" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  // Depends on today's date, so it is drawn in the browser rather than at build time.
+  const [preview, setPreview] = useState<MonthTotals[]>([]);
+
+  useEffect(() => setPreview(demoTrends(6).map(toMonthTotals)), []);
 
   useEffect(() => {
-    if (!authLoading && firebaseUser) {
-      router.push("/dashboard");
+    // An account that fails to load shows its error, and a way to retry, on the dashboard.
+    if (session.status === "ready" || session.status === "error") {
+      router.replace("/dashboard");
     }
-  }, [authLoading, firebaseUser, router]);
+  }, [session.status, router]);
 
-  const isBusy = loadingAction !== null;
-  const fieldClassName =
-    "h-[38px] w-full rounded-md border border-[var(--border)] bg-[var(--bg-2)] px-3 text-sm text-[var(--text-1)] outline-none [color-scheme:dark] placeholder:text-[var(--text-3)] focus:border-[var(--green)] focus:shadow-[0_0_0_3px_rgba(29,158,117,0.2)]";
-
-  const validateSignIn = () => {
-    if (!email.trim() || !password.trim()) {
-      setError("Please fill in all fields.");
-      return false;
-    }
-
-    return true;
+  const changeMode = (next: Mode) => {
+    setMode(next);
+    setError(null);
+    setMessage(null);
   };
 
-  const validateCreate = () => {
-    if (!name.trim() || !email.trim() || !password.trim()) {
-      setError("Please fill in all fields.");
-      return false;
-    }
-
-    if (password.trim().length < 8) {
-      setError("Password must be at least 8 characters.");
-      return false;
-    }
-
-    return true;
-  };
-
-  const onSignInClick = async () => {
-    if (!auth) {
-      setError("Authentication is not initialized.");
-      return;
-    }
-
-    setError("");
-    if (!validateSignIn()) {
-      return;
-    }
-
-    setLoadingAction("signin");
-
+  const run = async (kind: "form" | "google", action: () => Promise<void>) => {
+    setBusy(kind);
+    setError(null);
+    setMessage(null);
     try {
-      const normalizedEmail = normalizeEmail(email);
-
-      const result = await signInWithEmailAndPassword(auth, normalizedEmail, password);
-      const fallbackName = result.user.displayName ?? result.user.email?.split("@")[0] ?? "User";
-      await syncUserAfterAuth(result.user, fallbackName);
-      router.push("/dashboard");
+      await action();
     } catch (err) {
-      setError(mapAuthError(err));
+      const { code, message: detail } = err as { code?: string; message: string };
+      if (!code) {
+        setError(detail);
+      } else if (!CLOSED_BY_USER.includes(code)) {
+        setError(AUTH_ERRORS[code] ?? "Something went wrong. Try again.");
+      }
     } finally {
-      setLoadingAction(null);
+      setBusy(null);
     }
   };
 
-  const onCreateAccountClick = async () => {
-    if (!auth) {
-      setError("Authentication is not initialized.");
-      return;
-    }
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const password = String(form.get("password"));
 
-    setError("");
-    if (!validateCreate()) {
-      return;
-    }
-
-    setLoadingAction("create");
-
-    try {
-      const result = await createUserWithEmailAndPassword(auth, email.trim(), password);
-      const fallbackName = name.trim() || result.user.email?.split("@")[0] || "User";
-      await syncUserAfterAuth(result.user, fallbackName);
-      router.push("/dashboard");
-    } catch (err) {
-      setError(mapAuthError(err));
-    } finally {
-      setLoadingAction(null);
-    }
+    void run("form", async () => {
+      if (mode === "sign-in") {
+        await signIn(email, password);
+      } else if (mode === "create") {
+        await signUp(String(form.get("name")).trim(), email, password);
+      } else {
+        await resetPassword(email);
+        setMessage("If that address has an account, a reset link is on its way.");
+      }
+    });
   };
 
-  const onGoogleClick = async () => {
-    if (!auth) {
-      setError("Authentication is not initialized.");
-      return;
-    }
-
-    setError("");
-    setLoadingAction("google");
-
-    try {
-      const provider = new GoogleAuthProvider();
-      const result = await signInWithPopup(auth, provider);
-      const fallbackName =
-        result.user.displayName ??
-        (name.trim() || result.user.email?.split("@")[0] || "User");
-      await syncUserAfterAuth(result.user, fallbackName);
-      router.push("/dashboard");
-    } catch (err) {
-      setError(mapAuthError(err));
-    } finally {
-      setLoadingAction(null);
-    }
-  };
+  const copy = COPY[mode];
 
   return (
-    <section className="mx-auto flex min-h-[calc(100vh-120px)] max-w-6xl items-center justify-center px-4 py-12">
-      <div className="w-full max-w-[400px] rounded-[16px] border border-[var(--border)] bg-[var(--bg-1)] p-8">
-        <div className="flex items-center gap-2">
-          <span className="flex h-[26px] w-[26px] items-center justify-center rounded-[6px] bg-[#1D9E75]">
-            <svg viewBox="0 0 24 24" className="h-[14px] w-[14px]" fill="none" aria-hidden="true">
-              <path
-                d="M3 16L8 11L12 15L21 6"
-                stroke="white"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <path
-                d="M17 6H21V10"
-                stroke="white"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </span>
-          <span className="text-[15px] font-medium text-[var(--text-1)]">Finance Dashboard</span>
+    <div className="mx-auto grid max-w-md gap-10 py-6 lg:min-h-[calc(100vh-3rem)] lg:max-w-none lg:grid-cols-[1fr_380px] lg:items-center lg:gap-16">
+      <section>
+        <div className="flex items-center gap-2 font-semibold">
+          <Logo />
+          Finance Dashboard
         </div>
-
-        <div className="mt-5 rounded-xl bg-[var(--bg-2)] p-1">
-          <div className="grid grid-cols-2 gap-1">
-            <button
-              type="button"
-              onClick={() => {
-                setTab("signin");
-                setError("");
-              }}
-              className={`h-[34px] rounded-lg text-sm ${
-                tab === "signin"
-                  ? "border border-[var(--border)] bg-[var(--bg-3)] text-[var(--text-1)]"
-                  : "border border-transparent bg-transparent text-[var(--text-2)]"
-              }`}
-            >
-              Sign in
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setTab("create");
-                setError("");
-              }}
-              className={`h-[34px] rounded-lg text-sm ${
-                tab === "create"
-                  ? "border border-[var(--border)] bg-[var(--bg-3)] text-[var(--text-1)]"
-                  : "border border-transparent bg-transparent text-[var(--text-2)]"
-              }`}
-            >
-              Create account
-            </button>
-          </div>
+        <h1 className="mt-6 text-balance text-3xl font-semibold tracking-tight sm:text-4xl">
+          One set of books, the right access for everyone.
+        </h1>
+        <p className="mt-3 max-w-xl text-balance text-base text-muted">
+          Viewers read the numbers, analysts keep the records, and admins manage the team.
+        </p>
+        <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <button type="button" onClick={startDemo} className="btn btn-primary h-11 px-5 text-base">
+            Explore the demo
+          </button>
+          <span className="text-muted">Sample data, no account needed</span>
         </div>
+        <div className="card mt-10 hidden min-h-[330px] p-5 lg:block">
+          <h2 className="mb-6 font-medium">Income and expenses, sample data</h2>
+          {preview.length > 0 ? <CashFlowChart months={preview} /> : null}
+        </div>
+      </section>
 
-        {error ? (
-          <div className="mt-4 rounded-lg border border-[var(--red)] bg-[var(--red-dim)] px-3 py-2 text-sm text-[var(--red-text)]">{error}</div>
-        ) : null}
+      <section className="card p-6 sm:p-7" aria-labelledby="form-title">
+        <h2 id="form-title" className="text-lg font-semibold">
+          {copy.title}
+        </h2>
 
-        <div className="mt-4 space-y-3">
-          {tab === "create" ? (
-            <input
-              type="text"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder="Full name"
-              className={fieldClassName}
-            />
+        <form onSubmit={onSubmit} className="mt-5 space-y-4">
+          {mode === "create" ? (
+            <div>
+              <label htmlFor="name" className="mb-1.5 block font-medium">
+                Full name
+              </label>
+              <input id="name" name="name" autoComplete="name" required maxLength={150} className="field" />
+            </div>
           ) : null}
 
-          <input
-            type="email"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            placeholder="Email"
-            className={fieldClassName}
-          />
-
-          <input
-            type="password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            placeholder="Password"
-            className={fieldClassName}
-          />
-
-          {tab === "signin" ? (
-            <button
-              type="button"
-              onClick={() => void onSignInClick()}
-              disabled={isBusy}
-              className="h-[38px] w-full rounded-md bg-[#1D9E75] text-sm font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {loadingAction === "signin" ? "Signing in..." : "Sign in"}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void onCreateAccountClick()}
-              disabled={isBusy}
-              className="h-[38px] w-full rounded-md bg-[#1D9E75] text-sm font-medium text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {loadingAction === "create" ? "Creating account..." : "Create account"}
-            </button>
-          )}
-
-          <div className="flex items-center gap-2 py-1">
-            <span className="h-px flex-1 bg-[var(--border)]" />
-            <span className="text-xs uppercase tracking-wide text-[var(--text-2)]">or</span>
-            <span className="h-px flex-1 bg-[var(--border)]" />
+          <div>
+            <label htmlFor="email" className="mb-1.5 block font-medium">
+              Email
+            </label>
+            <input
+              id="email"
+              name="email"
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              className="field"
+            />
           </div>
 
+          {mode !== "reset" ? (
+            <div>
+              <div className="mb-1.5 flex items-baseline justify-between">
+                <label htmlFor="password" className="font-medium">
+                  Password
+                </label>
+                {mode === "sign-in" ? (
+                  <button type="button" onClick={() => changeMode("reset")} className="link text-xs">
+                    Forgot password?
+                  </button>
+                ) : (
+                  <span className="text-xs text-muted">At least {MIN_PASSWORD_LENGTH} characters</span>
+                )}
+              </div>
+              <input
+                id="password"
+                name="password"
+                type="password"
+                autoComplete={mode === "create" ? "new-password" : "current-password"}
+                required
+                minLength={mode === "create" ? MIN_PASSWORD_LENGTH : undefined}
+                className="field"
+              />
+            </div>
+          ) : null}
+
+          {error ? (
+            <p role="alert" className="notice-error">
+              {error}
+            </p>
+          ) : null}
+          {message ? (
+            <p role="status" className="rounded-lg bg-raised px-3 py-2">
+              {message}
+            </p>
+          ) : null}
+
+          <button type="submit" disabled={busy !== null} className="btn btn-primary w-full">
+            {busy === "form" ? copy.busy : copy.submit}
+          </button>
+        </form>
+
+        {mode !== "reset" ? (
+          <>
+            <div className="my-4 flex items-center gap-3 text-xs text-muted">
+              <span className="h-px flex-1 bg-line" />
+              or
+              <span className="h-px flex-1 bg-line" />
+            </div>
+            <button
+              type="button"
+              onClick={() => void run("google", signInWithGoogle)}
+              disabled={busy !== null}
+              className="btn w-full"
+            >
+              <GoogleLogo />
+              {busy === "google" ? "Connecting..." : "Continue with Google"}
+            </button>
+          </>
+        ) : null}
+
+        <p className="mt-5 text-center text-muted">
+          {mode === "sign-in" ? "New here? " : mode === "create" ? "Already have an account? " : "Remembered it? "}
           <button
             type="button"
-            onClick={() => void onGoogleClick()}
-            disabled={isBusy}
-            className="flex h-[38px] w-full items-center justify-center gap-2 rounded-md border border-[var(--border)] bg-[var(--bg-2)] text-sm text-[var(--text-1)] disabled:cursor-not-allowed disabled:opacity-60"
+            onClick={() => changeMode(mode === "sign-in" ? "create" : "sign-in")}
+            className="link"
           >
-            <GoogleLogo />
-            <span>{loadingAction === "google" ? "Connecting..." : "Continue with Google"}</span>
+            {mode === "sign-in" ? "Create an account" : "Sign in"}
           </button>
-        </div>
-      </div>
-
-      <p className="absolute bottom-6 left-0 right-0 text-center text-xs text-[var(--text-2)]">
-        Secure access for your finance workspace.
-      </p>
-    </section>
+        </p>
+      </section>
+    </div>
   );
 }
