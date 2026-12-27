@@ -77,7 +77,7 @@ def test_dashboard_by_category_groups_records_correctly(client, mock_current_use
     mock_current_user(user=analyst_user)
     response = client.get("/dashboard/by-category")
 
-    salary_row = next(item for item in response.json() if item["category"] == "salary")
+    salary_row = next(item for item in response.json() if item["category"] == "Salary")
     assert salary_row["net"] == "75.00"
 
 

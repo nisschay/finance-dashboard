@@ -48,7 +48,14 @@ async def sync_current_user(
         )
 
     try:
-        return sync_user(payload.firebase_uid, payload.email, payload.name)
+        return sync_user(
+            payload.firebase_uid,
+            payload.email,
+            payload.name,
+            email_verified=token_data.get("claims", {}).get("email_verified") is True,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 

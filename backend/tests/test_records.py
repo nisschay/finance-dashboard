@@ -103,7 +103,7 @@ def test_post_records_with_valid_data_returns_created_record(client, mock_curren
     body = response.json()
 
     assert response.status_code == status.HTTP_201_CREATED
-    assert body["category"] == "salary"
+    assert body["category"] == "Salary"
 
 
 def test_post_records_with_missing_required_field_returns_422(client, mock_current_user, analyst_user):
@@ -203,7 +203,7 @@ def test_get_records_filtered_by_category_returns_only_food(client, mock_current
     mock_current_user(user=viewer_user)
     response = client.get("/records?category=food")
 
-    assert all(item["category"] == "food" for item in response.json())
+    assert all(item["category"] == "Food" for item in response.json())
 
 
 def test_get_records_filtered_by_date_range_returns_only_records_in_range(client, mock_current_user, viewer_user, db_connection, analyst_user):
